@@ -45,6 +45,7 @@ final class GroupAppearanceEditor: NSViewController {
     private let onIcon: ((FolderIcon) -> Void)?
     private let nameField = PanelTextField(placeholder: "Folder name")
     private let iconWell = IconWell()
+    private let groupColorChip = ColorChip(label: "Choose group color")
     private var icon: FolderIcon = .automatic
     /// The colour a half-set appearance falls back to -- the group's own tint --
     /// so the preview and the chips start on something real.
@@ -137,6 +138,13 @@ final class GroupAppearanceEditor: NSViewController {
         elevationPills.onSelect = { [weak self] index in self?.chooseElevation(index) }
         directionPicker.onSelect = { [weak self] direction in self?.choose(direction: direction) }
         fromChip.onClick = { [weak self] in self?.openColourPanel(forEnd: false) }
+        groupColorChip.onClick = { [weak self] in
+            guard let self else { return }
+            if self.appearance.fill == .standard {
+                self.chooseSolid(self.tint)
+            }
+            self.openColourPanel(forEnd: false)
+        }
         toChip.onClick = { [weak self] in self?.openColourPanel(forEnd: true) }
 
         solidPalette.onPick = { [weak self] colour in self?.chooseSolid(colour) }
@@ -145,7 +153,7 @@ final class GroupAppearanceEditor: NSViewController {
         colourPicker.onChange = { [weak self] colour in self?.pickerChanged(colour) }
 
         colourChips = ColourChips(from: fromChip, to: toChip)
-        solidRow = PanelStyle.section("Colours", solidPalette)
+        solidRow = PanelStyle.section("Group colour", solidPalette)
         pickerRow = PanelStyle.section("Custom colour", colourPicker)
         presetsRow = PanelStyle.section("Presets", makePresetGrid())
         colourRow = PanelStyle.section("Gradient colours", colourChips)
@@ -242,7 +250,7 @@ final class GroupAppearanceEditor: NSViewController {
             onIcon?(icon)
         }
         showIcon()
-        let row = NSStackView(views: [iconWell, nameField])
+        let row = NSStackView(views: [iconWell, groupColorChip, nameField])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
@@ -264,7 +272,8 @@ final class GroupAppearanceEditor: NSViewController {
     }
 
     private func showIcon() {
-        iconWell.show(image: icon.image(tint: tint), current: icon.asMenuChoice, color: tint)
+        let color = appearance.fill == .standard ? tint : appearance.startColor(fallback: tint)
+        iconWell.show(image: icon.image(tint: color), current: icon.asMenuChoice, color: color)
     }
 
     private func create() {
@@ -445,6 +454,8 @@ final class GroupAppearanceEditor: NSViewController {
     /// Writes the current appearance onto every control and shows only the rows
     /// the chosen fill uses.
     private func refresh() {
+        groupColorChip.color = appearance.fill == .standard ? tint : appearance.startColor(fallback: tint)
+        showIcon()
         preview.show(appearance, tint: tint)
         let fillIndex: Int
         switch appearance.fill {
@@ -465,11 +476,10 @@ final class GroupAppearanceEditor: NSViewController {
                 && appearance.endColorHex?.lowercased() == preset.endHex
         }
 
-        let solid = appearance.fill == .solid
         let gradient = appearance.fill == .gradient
         // Solid picks from the colour palette; Gradient gets the presets, its
         // two-stop chips and a direction.
-        solidRow.isHidden = !solid
+        solidRow.isHidden = gradient
         presetsRow.isHidden = !gradient
         colourRow.isHidden = !gradient
         directionRow.isHidden = !gradient
@@ -478,7 +488,7 @@ final class GroupAppearanceEditor: NSViewController {
         // with the rows that offer that stop.
         if editingEndColour && !gradient { showsPicker = false }
         pickerRow.isHidden = !showsPicker
-        if solid { solidPalette.select(appearance.startColor(fallback: tint)) }
+        if !gradient { solidPalette.select(appearance.startColor(fallback: tint)) }
 
         // Hidden sections change the content's height; the popover resizes to
         // follow rather than leaving its stack stretched with gaps. The stack's

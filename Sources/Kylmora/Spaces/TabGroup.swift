@@ -30,6 +30,11 @@ final class TabGroup: Identifiable {
     /// How the plate behind the group is painted: the default, a solid colour,
     /// or a gradient. `tint` is only the header dot; this is the block.
     var appearance: TabGroupAppearance
+    /// The chosen fill also supplies the group accent in the sidebar and tab strip.
+    var displayTint: NSColor {
+        guard appearance.fill != .standard else { return tint }
+        return appearance.startColor(fallback: tint)
+    }
     /// Collapsed hides the group's tabs in the sidebar. It does not suspend
     /// them; that is the memory policy's decision, not the user's filing.
     var isCollapsed: Bool

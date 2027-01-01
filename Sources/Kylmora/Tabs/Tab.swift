@@ -40,6 +40,7 @@ extension TabDelegate {
 @MainActor
 final class Tab: Identifiable {
     let id = UUID()
+    private(set) var workspaceSyncID = UUID()
 
     weak var delegate: TabDelegate?
 
@@ -678,6 +679,7 @@ final class Tab: Identifiable {
     /// until the tab is shown, so restoring twenty tabs costs twenty small
     /// objects rather than twenty content processes.
     init(restoring snapshot: SessionSnapshot.Tab, identity: Space.Identity) {
+        workspaceSyncID = snapshot.workspaceSyncID ?? UUID()
         showsStartPage = StartPage.isStartPage(snapshot.url)
         blankIsStartPage = showsStartPage
         self.url = snapshot.url
@@ -722,7 +724,8 @@ final class Tab: Identifiable {
             colorTag: colorTag?.rawValue,
             note: note,
             autoReloadSeconds: autoReloadInterval.map { Int($0) },
-            emoji: emoji
+            emoji: emoji,
+            workspaceSyncID: workspaceSyncID
         )
     }
 

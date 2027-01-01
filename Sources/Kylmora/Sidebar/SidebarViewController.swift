@@ -1882,11 +1882,11 @@ final class SidebarViewController: NSViewController {
             // folder is the other thing in this sidebar with a name and a
             // mark, so it marks itself the same way.
             let icon = NSMenuItem(title: "Icon", action: nil, keyEquivalent: "")
-            icon.image = group.icon.image(tint: group.tint)
+            icon.image = group.icon.image(tint: group.displayTint)
             icon.submenu = NSMenu()
             for item in IconMenu.items(
                 current: group.icon.asMenuChoice,
-                color: group.tint,
+                color: group.displayTint,
                 anchor: tableView
             ) { [weak self] choice in
                 guard let self else { return }

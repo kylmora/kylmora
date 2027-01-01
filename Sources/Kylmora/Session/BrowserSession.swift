@@ -74,12 +74,13 @@ final class BrowserSession {
     /// delay collapses a burst of changes into one write.
     private static let saveDelay = Duration.seconds(1)
 
-    init(database: BrowserDatabase?, sessionStore: SessionStore = SessionStore(), settings: Settings = .shared) {
+    init(database: BrowserDatabase?, sessionStore: SessionStore = SessionStore(), settings: Settings = .shared,
+         initialSnapshot: SessionSnapshot? = nil) {
         self.database = database
         self.sessionStore = sessionStore
         self.settings = settings
 
-        let restored = settings.restoresSession ? sessionStore.load() : nil
+        let restored = initialSnapshot ?? (settings.restoresSession ? sessionStore.load() : nil)
 
         if let restored, let spaces = Self.spaces(from: restored), !spaces.isEmpty {
             self.spaces = spaces
@@ -2151,6 +2152,63 @@ final class BrowserSession {
             },
             activeSpaceIndex: spaces.firstIndex { $0.id == activeSpaceID } ?? 0
         )
+    }
+
+    /// Copy only the workspace currently in front. Private tabs may be copied
+    /// in memory, while snapshot() continues to omit them from disk saves.
+    func focusedWorkspaceSnapshot() -> SessionSnapshot {
+        let current = snapshot()
+        let index = spaces.firstIndex { $0.id == activeSpaceID } ?? 0
+        var workspace = current.spaces[index]
+        if activeSpace.isPrivate {
+            workspace.tabs = activeSpace.tabs.map { $0.snapshot() }
+            workspace.activeTabIndex = activeSpace.activeTab.flatMap { activeSpace.index(of: $0) }
+        }
+        return SessionSnapshot(spaces: [workspace], activeSpaceIndex: 0)
+    }
+
+    /// Mirror the tab list into an existing workspace without changing this
+    /// window's selection. Live WebKit views remain owned by their window.
+    func syncTabs(in workspaceID: UUID, from source: BrowserSession) {
+        guard let origin = source.spaces.first(where: { $0.id == workspaceID }),
+              let target = spaces.first(where: { $0.id == workspaceID }) else { return }
+        let selected = target.activeTab
+        let sourceIDs = Set(origin.tabs.map(\.workspaceSyncID))
+        for tab in target.tabs where !sourceIDs.contains(tab.workspaceSyncID) {
+            detach(tab, from: target)
+        }
+        for group in origin.groups where target.group(withID: group.id) == nil {
+            target.addGroup(TabGroup(id: group.id, name: group.name, emoji: group.emoji,
+                                     tint: group.tint, appearance: group.appearance,
+                                     isCollapsed: group.isCollapsed, parentID: group.parentID,
+                                     symbolName: group.symbolName, iconFileName: group.iconFileName,
+                                     isLive: group.isLive, isLocked: group.isLocked))
+        }
+        var ordered: [Tab] = []
+        for original in origin.tabs {
+            if let existing = target.tabs.first(where: { $0.workspaceSyncID == original.workspaceSyncID }) {
+                if existing.url != original.url { existing.load(original.url) }
+                if existing.groupID != original.groupID { existing.setGroupID(original.groupID) }
+                ordered.append(existing)
+            } else {
+                let copy = Tab(restoring: original.snapshot(), identity: target.identity)
+                adopt(copy)
+                target.insert(copy, at: target.tabs.count)
+                ordered.append(copy)
+            }
+        }
+        _ = target.replaceTabs(with: ordered)
+        if let selected, target.index(of: selected) != nil {
+            target.setActiveTabID(selected.id)
+        } else if target.activeTab == nil {
+            target.setActiveTabID(ordered.first?.id)
+        }
+        if target.id == activeSpaceID {
+            changes.send(.tabs)
+            changes.send(.structure)
+            changes.send(.activeTab)
+        }
+        scheduleSave()
     }
 
     /// Restores the spaces, migrating a session written while profiles were

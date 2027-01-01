@@ -5,6 +5,18 @@ import Testing
 
 @Suite("Tab group appearance")
 struct TabGroupAppearanceTests {
+    @Test("Group accents follow the selected fill and reset to the space tint")
+    @MainActor
+    func groupAccent() {
+        let group = TabGroup(name: "Test", tint: .blue)
+        let original = group.displayTint.hexString
+        group.appearance = TabGroupAppearance(fill: .solid, startColorHex: "#ff0000")
+        #expect(group.displayTint.hexString == "#ff0000")
+        group.appearance = TabGroupAppearance(fill: .gradient, startColorHex: "#00ff00", endColorHex: "#0000ff")
+        #expect(group.displayTint.hexString == "#00ff00")
+        group.appearance = .standard
+        #expect(group.displayTint.hexString == original)
+    }
     @Test("The default is standard, and only a fill or an edge makes it custom")
     func standard() {
         #expect(TabGroupAppearance.standard.isStandard)

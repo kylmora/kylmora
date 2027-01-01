@@ -406,7 +406,15 @@ enum MainMenu {
     }
 
     private static func windowMenuItem() -> NSMenuItem {
+        let newWindow = item("Create a New Window", #selector(AppDelegate.createNewBrowserWindow(_:)), "n")
+        newWindow.target = NSApp.delegate
+        let blankWindow = item("Create a Blank Window", #selector(AppDelegate.createBlankBrowserWindow(_:)), "n",
+                               modifiers: [.command, .shift])
+        blankWindow.target = NSApp.delegate
         let menuItem = submenu("Window", [
+            newWindow,
+            blankWindow,
+            .separator(),
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),

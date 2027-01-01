@@ -3,9 +3,13 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    /// The browser deliberately owns a single main window. Spaces and tabs are
-    /// switched inside it rather than by spawning new windows.
     private var session: BrowserSession?
+    private var browserDatabase: BrowserDatabase?
+    private let windowTabSync = WindowTabSync()
+    private var additionalWindows: [UUID: (session: BrowserSession, controller: BrowserWindowController, file: URL)] = [:]
+    private var extraWindowsDirectory: URL {
+        AppPaths.supportDirectory.appending(path: "BrowserWindows", directoryHint: .isDirectory)
+    }
     private var syncCoordinator: SyncCoordinator?
     private var mainWindowController: BrowserWindowController?
     private var settingsWindowController: SettingsWindowController?
@@ -56,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // History and bookmarks are a convenience, not a prerequisite. If the
         // database cannot be opened, the browser still browses.
         let database = try? BrowserDatabase(path: AppPaths.databaseFile)
+        browserDatabase = database
         if database == nil {
             NSLog("Kylmora: history and bookmarks are unavailable; could not open \(AppPaths.databaseFile.path())")
         }
@@ -63,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Metrics.reportLaunchIfRequested(stage: "database-open")
         let session = BrowserSession(database: database)
         self.session = session
+        windowTabSync.register(session)
         Metrics.reportLaunchIfRequested(stage: "session-restored")
 
         let syncCoordinator = SyncCoordinator(session: session, database: database)
@@ -89,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Metrics.reportLaunchIfRequested(stage: "window-built")
         mainWindowController = controller
         controller.showWindow(nil)
+        restoreAdditionalWindows()
         Metrics.reportLaunchIfRequested(stage: "window-ordered")
 
         let suspender = TabSuspender(session: session)
@@ -229,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         CrashReporter.markCleanExit()
         session?.saveNow()
+        for window in additionalWindows.values { window.session.saveNow() }
         // A native messaging host is a program Kylmora started; quitting the
         // browser has to stop it too, or a password manager's helper outlives
         // the browser that asked for it.
@@ -245,6 +253,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// or a force quit that never reaches `applicationWillTerminate`.
     func applicationDidResignActive(_ notification: Notification) {
         session?.saveNow()
+        for window in additionalWindows.values { window.session.saveNow() }
+    }
+
+    /// Each window owns its selection and tabs. Separate snapshots prevent
+    /// one window from overwriting another when their saves are debounced.
+    @objc func createNewBrowserWindow(_ sender: Any?) {
+        let focusedWindow = NSApp.keyWindow ?? NSApp.mainWindow
+        let focusedSession = additionalWindows.values.first {
+            $0.controller.window === focusedWindow
+        }?.session ?? session
+        guard let focusedSession else { return }
+        focusedSession.saveNow()
+        createBrowserWindow(snapshot: focusedSession.focusedWorkspaceSnapshot())
+    }
+
+    @objc func createBlankBrowserWindow(_ sender: Any?) {
+        createBrowserWindow(snapshot: nil)
+    }
+
+    private func createBrowserWindow(snapshot: SessionSnapshot?) {
+        guard session != nil else { return }
+        let id = UUID()
+        let file = extraWindowsDirectory.appending(path: "\(id.uuidString).json")
+        try? FileManager.default.createDirectory(at: extraWindowsDirectory, withIntermediateDirectories: true)
+        showAdditionalWindow(id: id, file: file, snapshot: snapshot)
+    }
+
+    private func restoreAdditionalWindows() {
+        guard Settings.shared.restoresSession else { return }
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: extraWindowsDirectory, includingPropertiesForKeys: nil
+        )) ?? []
+        for file in files where file.pathExtension == "json" {
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  SessionStore(fileURL: file).load() != nil else { continue }
+            showAdditionalWindow(id: id, file: file)
+        }
+    }
+
+    private func showAdditionalWindow(id: UUID, file: URL, snapshot: SessionSnapshot? = nil) {
+        let windowSession = BrowserSession(database: browserDatabase, sessionStore: SessionStore(fileURL: file),
+                                           initialSnapshot: snapshot)
+        windowTabSync.register(windowSession)
+        let controller = BrowserWindowController(session: windowSession)
+        additionalWindows[id] = (windowSession, controller, file)
+        if let window = controller.window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(additionalWindowClosed(_:)),
+                name: NSWindow.willCloseNotification, object: window
+            )
+        }
+        windowSession.saveNow()
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func additionalWindowClosed(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let id = additionalWindows.first(where: { $0.value.controller.window === window })?.key,
+              let entry = additionalWindows.removeValue(forKey: id) else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+        // Closing a window removes it from the next launch. Cancel any pending
+        // save before removing its snapshot.
+        entry.session.saveNow()
+        windowTabSync.unregister(entry.session)
+        try? FileManager.default.removeItem(at: entry.file)
     }
 
     /// Menu items carry the preference they select, so one action serves all
