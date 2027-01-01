@@ -45,6 +45,8 @@ struct SessionSnapshot: Codable, Equatable {
         var autoReloadSeconds: Int?
         /// An emoji in place of the favicon. Absent when there is none.
         var emoji: String?
+        /// Stable across copies of a tab in linked windows.
+        var workspaceSyncID: UUID? = nil
     }
 
     struct Space: Codable, Equatable {
